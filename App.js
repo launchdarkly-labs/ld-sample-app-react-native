@@ -3,7 +3,8 @@
 // What to look for in this file:
 //   1. Reading the mobile key              -> mobileKey
 //   2. Starting the SDK with a context     -> new ReactNativeLDClient(), identify()
-//   3. Giving every component the client   -> <LDProvider>
+//   3. Asking for evaluation reasons       -> withReasons
+//   4. Giving every component the client   -> <LDProvider>
 //
 // The store itself is in src/StoreScreen.js. buildContext() is in src/data.js.
 
@@ -28,7 +29,12 @@ if (!mobileKey) {
   // AutoEnvAttributes can add details about the app and the device to
   // every context. It is off here so that LaunchDarkly sees exactly the
   // context built in buildContext().
-  ldClient = new ReactNativeLDClient(mobileKey, AutoEnvAttributes.Disabled);
+  //
+  // withReasons asks LaunchDarkly to also send the reason for each flag
+  // value. The SDK leaves reasons out unless you ask.
+  ldClient = new ReactNativeLDClient(mobileKey, AutoEnvAttributes.Disabled, {
+    withReasons: true,
+  });
 
   // Start the SDK by giving it its first context: the first shopper
   // (Guest). It opens a streaming connection to LaunchDarkly, and waits up

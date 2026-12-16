@@ -4,6 +4,8 @@
 //   1. Reading flag values with hooks      -> Announcement, StoreScreen
 //   2. Switching to a different context    -> switchShopper()
 //   3. Listening for flag changes          -> the useEffect() in StoreScreen
+//   4. Finding out why a flag has its value -> FlagTable, describeReason()
+//   5. Sending a custom event              -> addToCart()
 //
 // The SDK is started in App.js. The shoppers, the products and
 // buildContext() are in data.js.
@@ -11,7 +13,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { useBoolVariation, useLDClient, useStringVariation } from '@launchdarkly/react-native-client-sdk';
+import {
+  useBoolVariation,
+  useBoolVariationDetail,
+  useLDClient,
+  useStringVariation,
+  useStringVariationDetail,
+} from '@launchdarkly/react-native-client-sdk';
 import { ANNOUNCEMENTS, PRODUCTS, SHOPPERS, buildContext } from './data';
 
 export default function StoreScreen() {
@@ -19,6 +27,7 @@ export default function StoreScreen() {
   const [switching, setSwitching] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [changeLog, setChangeLog] = useState([]);
+  const [eventLog, setEventLog] = useState([]);
   const scroll = useRef(null);
   const bestSellersTop = useRef(0);
 
@@ -99,6 +108,19 @@ export default function StoreScreen() {
     setSwitching(false);
   }
 
+  // --- Custom event: add-to-cart ---------------------------------------------
+  // Sends a custom event to LaunchDarkly for the current shopper. Metrics
+  // count these events, so you can measure what a flag change does to your
+  // shoppers.
+  function addToCart(product) {
+    // "add-to-cart" is the event key. A metric in LaunchDarkly listens for
+    // this key. The data is optional and can be any JSON.
+    ldClient.track('add-to-cart', { product });
+
+    const time = new Date().toLocaleTimeString();
+    setEventLog((log) => [`${time}  add-to-cart: ${product}`, ...log]);
+  }
+
   return (
     <ScrollView ref={scroll} style={styles.screen} contentContainerStyle={styles.content}>
       <View>
@@ -144,14 +166,14 @@ export default function StoreScreen() {
         <View testID="early-access" style={[styles.panel, styles.panelLime]}>
           <Text style={styles.eyebrow}>EARLY ACCESS</Text>
           <Text style={styles.heading} accessibilityRole="header">The new drop, before everyone else.</Text>
-          <ProductGrid products={products.filter((product) => product.earlyAccess)} />
+          <ProductGrid products={products.filter((product) => product.earlyAccess)} addToCart={addToCart} />
         </View>
       )}
 
       {/* Flag: memberPricing. It decides whether products have a member price. */}
       <View style={styles.panel} onLayout={(event) => { bestSellersTop.current = event.nativeEvent.layout.y; }}>
         <Text style={styles.heading} accessibilityRole="header">Best sellers</Text>
-        <ProductGrid products={products} />
+        <ProductGrid products={products} addToCart={addToCart} />
       </View>
 
       <View style={[styles.panel, styles.panelDark]}>
@@ -172,6 +194,14 @@ export default function StoreScreen() {
         ))}
         <Text style={[styles.code, styles.muted]}>
           Change a flag in LaunchDarkly, or switch shoppers, and the changes show up here.
+        </Text>
+
+        <Text style={[styles.subHeading, styles.gapAbove]} accessibilityRole="header">Custom event log</Text>
+        {eventLog.map((line, index) => (
+          <Text key={eventLog.length - index} style={[styles.code, styles.white, styles.logLine]}>{line}</Text>
+        ))}
+        <Text style={[styles.code, styles.muted]}>
+          Add something to your cart, and the event sent to LaunchDarkly shows up here.
         </Text>
       </View>
 
@@ -216,7 +246,7 @@ function Announcement() {
 }
 
 // As many columns as fit, each at least 140 wide.
-function ProductGrid({ products }) {
+function ProductGrid({ products, addToCart }) {
   const { width } = useWindowDimensions();
   const gridWidth = width - 2 * (10 + 24); // the panel's margin and padding
   const columns = Math.max(1, Math.floor((gridWidth + 20) / (140 + 20)));
@@ -225,28 +255,39 @@ function ProductGrid({ products }) {
   return (
     <View style={styles.grid}>
       {products.map((product) => (
-        <ProductCard key={product.name} product={product} width={cardWidth} />
+        <ProductCard key={product.name} product={product} width={cardWidth} addToCart={addToCart} />
       ))}
     </View>
   );
 }
 
-function ProductCard({ product, width }) {
+function ProductCard({ product, width, addToCart }) {
   return (
-    // "accessible" makes screen readers read the card as one item.
-    <View accessible style={{ width }}>
-      <Image source={product.image} style={styles.cardImage} />
-      <Text style={styles.cardName}>{product.name}</Text>
-      {product.memberPrice === null ? (
-        <Text style={styles.price}>${product.price} USD</Text>
-      ) : (
-        <>
-          <Text style={styles.price}>
-            <Text style={styles.oldPrice}>${product.price}</Text> ${product.memberPrice} USD
-          </Text>
-          <Text style={styles.badge}>Member price</Text>
-        </>
-      )}
+    <View style={{ width }}>
+      {/* "accessible" makes screen readers read the card as one item. */}
+      <View accessible>
+        <Image source={product.image} style={styles.cardImage} />
+        <Text style={styles.cardName}>{product.name}</Text>
+        {product.memberPrice === null ? (
+          <Text style={styles.price}>${product.price} USD</Text>
+        ) : (
+          <>
+            <Text style={styles.price}>
+              <Text style={styles.oldPrice}>${product.price}</Text> ${product.memberPrice} USD
+            </Text>
+            <Text style={styles.badge}>Member price</Text>
+          </>
+        )}
+      </View>
+      <Pressable
+        testID={`add-to-cart-${product.name}`}
+        accessibilityRole="button"
+        accessibilityLabel={`Add ${product.name} to cart`}
+        style={styles.cartButton}
+        onPress={() => addToCart(product.name)}
+      >
+        <Text style={styles.cartButtonText}>Add to cart</Text>
+      </Pressable>
     </View>
   );
 }
@@ -254,24 +295,45 @@ function ProductCard({ product, width }) {
 // --- "What LaunchDarkly sees" panel -----------------------------------------
 
 function FlagTable() {
+  // useBoolVariation() gives only the value. useBoolVariationDetail() also
+  // gives the reason for the value, such as which rule matched.
   const rows = [
-    ['announcementOffer', useStringVariation('announcementOffer', 'free-shipping')],
-    ['earlyAccessDrop', useBoolVariation('earlyAccessDrop', false)],
-    ['memberPricing', useBoolVariation('memberPricing', false)],
+    ['announcementOffer', useStringVariationDetail('announcementOffer', 'free-shipping')],
+    ['earlyAccessDrop', useBoolVariationDetail('earlyAccessDrop', false)],
+    ['memberPricing', useBoolVariationDetail('memberPricing', false)],
   ];
   return (
     <View>
-      <FlagRow cells={['Flag key', 'Value', 'Evaluated in']} bold />
-      {rows.map(([key, value]) => (
-        <FlagRow key={key} testID={`flag-${key}`} cells={[key, String(value), 'App (React Native)']} />
+      <FlagRow cells={['Flag key', 'Value', 'Reason']} bold />
+      {rows.map(([key, detail]) => (
+        <FlagRow key={key} testID={`flag-${key}`} cells={[key, String(detail.value), describeReason(detail.reason)]} />
       ))}
     </View>
   );
 }
 
+// A reason looks like { kind: 'RULE_MATCH', ruleIndex: 0, ruleId: '...' }.
+// The kinds you will see most are:
+//   OFF          the flag is off
+//   FALLTHROUGH  the flag is on, and no rule matched: the default rule
+//   RULE_MATCH   a targeting rule matched
+//   ERROR        the flag could not be evaluated, so you got the fallback
+function describeReason(reason) {
+  if (!reason) {
+    return '';
+  }
+  if (reason.kind === 'RULE_MATCH') {
+    return `RULE_MATCH (rule ${reason.ruleIndex + 1})`;
+  }
+  if (reason.kind === 'ERROR') {
+    return `ERROR (${reason.errorKind})`;
+  }
+  return reason.kind;
+}
+
 function FlagRow({ cells, bold, testID }) {
   // Each column is as wide as its longest text needs.
-  const widths = [17, 20, 18];
+  const widths = [17, 20, 22];
   return (
     <View accessible testID={testID} style={styles.flagRow}>
       {cells.map((cell, index) => (
@@ -344,6 +406,8 @@ const styles = StyleSheet.create({
   cardName: { marginTop: 12, fontSize: 16, fontWeight: '600', color: INK },
   price: { marginTop: 4, fontSize: 15, color: INK },
   oldPrice: { color: '#6D6E71', textDecorationLine: 'line-through' },
+  cartButton: { alignSelf: 'flex-start', marginTop: 10, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 10, backgroundColor: INK },
+  cartButtonText: { fontSize: 13, fontWeight: '600', color: '#FFFFFF' },
   badge: { alignSelf: 'flex-start', marginTop: 4, paddingVertical: 2, paddingHorizontal: 8, borderRadius: 20, overflow: 'hidden', fontSize: 11, color: '#FFFFFF', backgroundColor: BLUE },
 
   flagRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
